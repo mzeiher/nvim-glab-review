@@ -158,6 +158,50 @@ local hdel = diff.hunks(table.concat({ "@@ -1,2 +1,1 @@", " keep", "-gone" }, "\
 check("hunks: deletion-only spans new 1..1", hdel[1].new_start == 1 and hdel[1].new_last == 1)
 check("hunk_at: the surviving line hits it", diff.hunk_at(hdel, 1) == hdel[1])
 
+-- range_position: old side 2 ahead between the hunks, 1 ahead after them.
+--   old: 1 a, 2 x, 3 y, 4 b, ..., 20 c, 21 d
+--   new: 1 a, 2 b, ..., 18 c, 19 added, 20 d
+local gitlab = require("glab-review.gitlab")
+local drp = table.concat({
+  "@@ -1,4 +1,2 @@",
+  " a",
+  "-x",
+  "-y",
+  " b",
+  "@@ -20,2 +18,3 @@",
+  " c",
+  "+added",
+  " d",
+}, "\n")
+local refs = { base_sha = "b", head_sha = "h", start_sha = "s" }
+local sha = util.sha1("f.lua")
+local function rp(l1, l2, old_path)
+  return gitlab.range_position(refs, "f.lua", old_path, drp, l1, l2)
+end
+
+local outside = rp(5, 10)
+check(
+  "range: unchanged end outside hunks carries old_line",
+  outside.old_line == 12 and outside.new_line == 10
+)
+check("range: start code extrapolated", outside.line_range.start.line_code == sha .. "_7_5")
+check("range: end code extrapolated", outside.line_range["end"].line_code == sha .. "_12_10")
+
+local ctx_end = rp(18, 20)
+check("range: context end inside hunk carries old_line", ctx_end.old_line == 21)
+check("range: context end code", ctx_end.line_range["end"].line_code == sha .. "_21_20")
+
+local added_end = rp(2, 19)
+check("range: added end has no old_line", added_end.old_line == nil and added_end.new_line == 19)
+check(
+  "range: added end code uses the old counter",
+  added_end.line_range["end"].line_code == sha .. "_21_19"
+)
+check("range: start in first hunk", added_end.line_range.start.line_code == sha .. "_4_2")
+
+check("range: old_path defaults to path", rp(5, 10).old_path == "f.lua")
+check("range: rename keeps old_path", rp(5, 10, "old.lua").old_path == "old.lua")
+
 if failures > 0 then
   io.write(("\n%d failure(s)\n"):format(failures))
   vim.cmd("cquit 1")

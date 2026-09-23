@@ -205,7 +205,7 @@ loaded state.
                         Accepts a range: select lines in Visual mode and run it
                         (or `:'<,'>GlabReviewComment`) to create a single
                         multi-line comment spanning the selection. The range
-                        must lie within the file's MR diff. The default
+                        may cover lines the MR did not change. The default
                         `comment` mapping is also bound in Visual mode.
 
                                                                *:GlabReviewReply*
@@ -386,8 +386,8 @@ Replying: |:GlabReviewReply| posts a reply to the thread on the current line
 Multi-line comments: select a range in Visual mode and run |:GlabReviewComment|.
 The plugin fetches the file's diff, derives the GitLab line codes for the start
 and end lines (SHA1(path)_<old>_<new>), and posts one comment spanning the
-range. The selected lines must lie within the file's MR diff; a selection
-outside the diff is rejected with a message.
+range. Lines the MR did not change, inside or outside its hunks, are
+addressed on both sides, as for single-line comments.
 
 CHANGE HINTS                                               *glab-review-changes*
 

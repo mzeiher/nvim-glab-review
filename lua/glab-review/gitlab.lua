@@ -3,6 +3,7 @@
 --
 -- All endpoints use the `:fullpath` placeholder, which `glab` expands to the
 -- current repo's URL-encoded project path.
+local diff = require("glab-review.diff")
 local glab = require("glab-review.glab")
 local util = require("glab-review.util")
 
@@ -93,6 +94,30 @@ function M.create_inline(iid, body, path, new_line, diff_refs, old_line, old_pat
     new_line = new_line,
     old_line = old_line,
   }, draft)
+end
+
+--- GitLab accepts an unchanged end line without `old_line`, but cannot place
+--- it on the diff (the note's `line_code` stays null).
+function M.range_position(diff_refs, path, old_path, diff_text, line1, line2)
+  local map = diff.new_line_map(diff_text)
+  local sha = util.sha1(path)
+  local function code(new)
+    return ("%s_%d_%d"):format(sha, map[new] or diff.old_line_of(diff_text, new), new)
+  end
+  return {
+    position_type = "text",
+    base_sha = diff_refs.base_sha,
+    head_sha = diff_refs.head_sha,
+    start_sha = diff_refs.start_sha,
+    new_path = path,
+    old_path = old_path or path,
+    new_line = line2,
+    old_line = diff.old_line_of(diff_text, line2),
+    line_range = {
+      start = { line_code = code(line1), type = "new" },
+      ["end"] = { line_code = code(line2), type = "new" },
+    },
+  }
 end
 
 --- Whether an error says the endpoint is not there at all, as opposed to a

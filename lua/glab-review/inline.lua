@@ -213,6 +213,11 @@ local function change_for(iid, path)
   end
   for _, c in ipairs(files or {}) do
     if c.new_path == path or c.old_path == path then
+      if (c.diff or "") == "" then
+        return ("GitLab sent no diff for %s (collapsed or too large); cannot anchor a comment"):format(
+          path
+        )
+      end
       return nil, c
     end
   end
@@ -277,18 +282,6 @@ local function create_multiline(iid, path, line1, line2, diff_refs, draft)
       return
     end
 
-    local map = require("glab-review.diff").new_line_map(change.diff or "")
-    local old1, old2 = map[line1], map[line2]
-    if not old1 or not old2 then
-      util.err("selected range is not within the MR diff for this file")
-      return
-    end
-
-    local sha = util.sha1(path)
-    local function code(old, new)
-      return ("%s_%d_%d"):format(sha, old, new)
-    end
-
     local prompt = (draft and "Draft comment on %s:%d-%d > " or "Comment on %s:%d-%d > ")
     local input = util.await(function(resume)
       vim.ui.input({ prompt = prompt:format(path, line1, line2) }, resume)
@@ -301,20 +294,9 @@ local function create_multiline(iid, path, line1, line2, diff_refs, draft)
       return
     end
 
-    local position = {
-      position_type = "text",
-      base_sha = diff_refs.base_sha,
-      head_sha = diff_refs.head_sha,
-      start_sha = diff_refs.start_sha,
-      new_path = path,
-      old_path = path,
-      new_line = line2,
-      line_range = {
-        start = { line_code = code(old1, line1), type = "new" },
-        ["end"] = { line_code = code(old2, line2), type = "new" },
-      },
-    }
-    local e2 = require("glab-review.gitlab").create_positioned(iid, body, position, draft_here)
+    local position =
+      gitlab.range_position(diff_refs, path, change.old_path, change.diff or "", line1, line2)
+    local e2 = gitlab.create_positioned(iid, body, position, draft_here)
     if e2 then
       util.err("failed to create inline comment: " .. e2)
       return
