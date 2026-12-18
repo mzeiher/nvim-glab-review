@@ -1,0 +1,5 @@
+{
+  "name": "nvim-glab-review",
+  "owner": { "name": "mzeiher" },
+  "plugins": [{ "name": "nvim-glab-review", "source": "./" }]
+}

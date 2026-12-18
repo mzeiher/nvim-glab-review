@@ -1,0 +1,4 @@
+{
+  "name": "nvim-glab-review",
+  "description": "Connects a Claude Code review session to nvim-glab-review in Neovim"
+}

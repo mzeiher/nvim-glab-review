@@ -45,13 +45,14 @@ local function run(entries, prompt, on_index)
   })
 end
 
---- Pick from a list of MRs; calls `on_select(iid)`.
-function M.pick_mr(mrs, on_select)
+--- Pick from a list of MRs; calls `on_select(iid)`. `current` is marked.
+function M.pick_mr(mrs, on_select, current)
   local entries = {}
   for i, mr in ipairs(mrs) do
     local author = mr.author and mr.author.username or "?"
     local draft = mr.draft and "[draft] " or ""
-    entries[i] = ("%d%s!%d  %s%s  [@%s]"):format(i, DELIM, mr.iid, draft, mr.title, author)
+    local mark = mr.iid == current and "▶ " or ""
+    entries[i] = ("%d%s%s!%d  %s%s  [@%s]"):format(i, DELIM, mark, mr.iid, draft, mr.title, author)
   end
   run(entries, "Merge requests> ", function(idx)
     local mr = mrs[idx]
@@ -171,7 +172,11 @@ end
 function M.jump_to_inline(path, line)
   local root = util.git_root()
   local full = root and (root .. "/" .. path) or path
-  vim.cmd.edit(vim.fn.fnameescape(full))
+  if vim.api.nvim_buf_get_name(0) == full then
+    vim.cmd("normal! m'")
+  else
+    vim.cmd.edit(vim.fn.fnameescape(full))
+  end
   pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
   vim.cmd("normal! zz")
 end
@@ -206,7 +211,8 @@ function M.pick_changed_files(files)
       local full = root and (root .. "/" .. path) or path
       local exists = vim.uv.fs_stat(full) ~= nil
       local i = #items + 1
-      items[i] = { path = path, full = full, exists = exists, status = status }
+      items[i] =
+        { path = path, full = full, exists = exists, status = status, deleted = c.deleted_file }
       entries[i] = ("%d%s%s  %s"):format(i, DELIM, letter, path)
     end
   end
@@ -234,6 +240,9 @@ function M.pick_changed_files(files)
     for _, it in ipairs(picked) do
       if it.exists then
         vim.cmd.edit(vim.fn.fnameescape(it.full))
+        opened = opened + 1
+      elseif it.deleted then
+        require("glab-review.split").show_base(it.path)
         opened = opened + 1
       else
         util.notify(("skipped %s (%s, not on disk)"):format(it.path, it.status))

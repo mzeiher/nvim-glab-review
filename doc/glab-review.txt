@@ -24,6 +24,8 @@ CONTENTS                                                  *glab-review-contents*
  14. Lua API .................................. |glab-review-api|
  15. How it works ............................. |glab-review-internals|
  16. Troubleshooting .......................... |glab-review-troubleshooting|
+ 17. Stacked merge requests ................... |glab-review-stack|
+ 18. Reviewing with Claude .................... |glab-review-claude|
 
 ==============================================================================
 1. INTRODUCTION                                       *glab-review-introduction*
@@ -747,6 +749,63 @@ Creating an inline comment fails
         The targeted line may not exist in the MR diff's new revision, or the
         MR has no `diff_refs`. Inline creation is only supported on lines in
         the new revision.
+
+==============================================================================
+17. STACKED MERGE REQUESTS                                   *glab-review-stack*
+
+Use a clone without local changes: switching checks out the MR's head, detached.
+Git refuses when that would overwrite a local change.
+
+                                                               *:GlabReviewStack*
+:GlabReviewStack[!]     Pick an MR of the loaded stack. With [!], or when no
+                        stack is loaded, pick any open MR and load the stack
+                        around it.
+
+                                              *:GlabReviewNextMR* *:GlabReviewPrevMR*
+:GlabReviewNextMR       Check out and show the next MR of the stack (`]r`).
+:GlabReviewPrevMR       The previous one (`[r`).
+
+                                                               *:GlabReviewSplit*
+:GlabReviewSplit        Toggle the file before the MR next to the current one.
+                        It follows you to other files and other MRs.
+
+A stack ends where it splits; load an MR above the split to follow that branch.
+
+==============================================================================
+18. REVIEWING WITH CLAUDE                                   *glab-review-claude*
+
+The repository is also a Claude Code plugin. Install it in Claude Code with
+`/plugin install nvim-glab-review --marketplace mzeiher/nvim-glab-review`, and keep
+it at the same commit as this plugin. Claude opens a session with
+`glab-review start`; nvim connects to it.
+
+                                                              *:GlabReviewClaude*
+:GlabReviewClaude              Connect to a session, or disconnect.
+                                                       *:GlabReviewClaudeComment*
+:[range]GlabReviewClaudeComment
+                               Queue a comment for Claude.
+                                                          *:GlabReviewClaudeSend*
+:GlabReviewClaudeSend          Send the queue. Claude gets it once it is idle.
+                                                         *:GlabReviewClaudeQueue*
+:GlabReviewClaudeQueue         Edit a queued comment; emptying it drops it.
+                                                           *:GlabReviewClaudeAsk*
+:[range]GlabReviewClaudeAsk    Ask on the side, without changing the conversation.
+                                                        *:GlabReviewClaudeAnswer*
+:GlabReviewClaudeAnswer        Show the latest question and its answer.
+                                                        *:GlabReviewClaudeFollow*
+:GlabReviewClaudeFollow        Go where Claude pointed while you were busy.
+                              *:GlabReviewClaudeAgree* *:GlabReviewClaudeReject*
+:GlabReviewClaudeAgree         Agree with the finding under the cursor. Posts
+                               nothing to GitLab.
+:GlabReviewClaudeReject        Reject it, which also hides it.
+                                                      *:GlabReviewClaudeFindings*
+:GlabReviewClaudeFindings      Pick a finding from the whole stack.
+                  *:GlabReviewClaudeNextFinding* *:GlabReviewClaudePrevFinding*
+:GlabReviewClaudeNextFinding   Jump to the next finding of the MR.
+:GlabReviewClaudePrevFinding   Jump to the previous one.
+                                                *:GlabReviewClaudeToggleFindings*
+:GlabReviewClaudeToggleFindings
+                               Show or hide findings.
 
 ==============================================================================
 vim:tw=78:ts=8:noet:ft=help:norl:

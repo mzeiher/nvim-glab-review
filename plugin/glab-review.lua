@@ -33,6 +33,13 @@ end
 
 motion("GlabReviewNextHunk", "next_hunk", "Jump to the next block of lines changed by the MR")
 motion("GlabReviewPrevHunk", "prev_hunk", "Jump to the previous block of lines changed by the MR")
+
+vim.api.nvim_create_user_command("GlabReviewStack", function(o)
+  require("glab-review").stack(o.bang)
+end, { bang = true, desc = "Pick an MR of the stack (! for any open MR)" })
+cmd("GlabReviewNextMR", "next_mr", "Check out and show the next MR of the stack")
+cmd("GlabReviewPrevMR", "prev_mr", "Check out and show the previous MR of the stack")
+cmd("GlabReviewSplit", "toggle_split", "Toggle the file before the MR side by side")
 cmd("GlabReviewComments", "comments", "Pick and jump to any MR comment")
 cmd("GlabReviewChanged", "changed", "Pick changed files (open or send to quickfix)")
 cmd("GlabReviewReact", "react", "React to the comment under the cursor")
@@ -67,3 +74,35 @@ vim.api.nvim_create_user_command("GlabReviewSuggest", function(o)
     require("glab-review").suggest(nil, nil, o.bang)
   end
 end, { range = true, bang = true, desc = "Suggest a code change for the line or selection" })
+
+local function claude(name, fn, desc, ...)
+  local args = { ... }
+  vim.api.nvim_create_user_command("GlabReviewClaude" .. name, function()
+    require("glab-review.claude")[fn](unpack(args))
+  end, { desc = desc })
+end
+
+claude("", "toggle_connection", "Connect to a Claude review, or disconnect")
+claude("Send", "send", "Send the queued comments to Claude")
+claude("Queue", "queue", "Edit or drop a queued comment")
+claude("Answer", "answer", "Show the latest answer from Claude")
+claude("Follow", "follow", "Go where Claude points")
+claude("Findings", "findings", "Pick one of Claude's findings in the stack")
+claude("ToggleFindings", "toggle_findings", "Show/hide Claude's findings")
+claude("NextFinding", "step_finding", "Jump to the next finding", 1)
+claude("PrevFinding", "step_finding", "Jump to the previous finding", -1)
+claude("Agree", "judge", "Agree with the finding under the cursor", "agreed")
+claude("Reject", "judge", "Reject the finding under the cursor", "rejected")
+
+local function claude_range(name, fn, desc)
+  vim.api.nvim_create_user_command("GlabReviewClaude" .. name, function(o)
+    if o.range == 2 then
+      require("glab-review.claude")[fn](o.line1, o.line2)
+    else
+      require("glab-review.claude")[fn]()
+    end
+  end, { range = true, desc = desc })
+end
+
+claude_range("Comment", "comment", "Queue a comment for Claude on the line or selection")
+claude_range("Ask", "ask", "Ask Claude about the line or selection")

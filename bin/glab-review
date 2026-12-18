@@ -1,0 +1,342 @@
+#!/usr/bin/env -S nvim -l
+local script = vim.uv.fs_realpath(arg[0])
+local plugin_root = vim.fs.dirname(vim.fs.dirname(script))
+package.path = ("%s/lua/?.lua;%s/lua/?/init.lua;%s"):format(plugin_root, plugin_root, package.path)
+
+local store = require("glab-review.claude.store")
+local text = require("glab-review.claude.text")
+
+local USAGE = [[
+glab-review start --name <topic> --mr <iid>     open a review session for this Claude session
+glab-review goto <iid> <path>:<line>[-<end>]    show code in the connected nvim
+glab-review annotate --mr <iid> --head <sha>    add findings, a JSON array on stdin:
+    [{"path", "line", "end_line"?, "severity": "blocker|question|nit|note", "title", "body"}]
+glab-review status <finding> <proposed|agreed|rejected|posted|resolved> [--discussion <id>]
+glab-review findings                            every finding with its status, as JSON
+glab-review pull                                take the user's comments not delivered yet
+glab-review context                             where the user is in nvim, as JSON
+glab-review end                                 close the session
+]]
+
+local SEVERITIES = { blocker = true, question = true, nit = true, note = true }
+local STATUSES = { proposed = true, agreed = true, rejected = true, posted = true, resolved = true }
+local POLL_MS = 300
+local ANSWER_MS = 3000
+
+local function fail(msg)
+  io.stderr:write("glab-review: " .. msg .. "\n")
+  os.exit(1)
+end
+
+local function say(msg)
+  io.stdout:write(msg .. "\n")
+  io.stdout:flush()
+end
+
+local options, words = {}, {}
+do
+  local i = 1
+  while i <= #arg do
+    local key = arg[i]:match("^%-%-(.+)")
+    if key then
+      options[key] = arg[i + 1] or fail("--" .. key .. " needs a value")
+      i = i + 2
+    else
+      words[#words + 1] = arg[i]
+      i = i + 1
+    end
+  end
+end
+
+local function to_iid(word)
+  return tonumber(((word or ""):gsub("^!", ""))) or fail("expected an MR number, got " .. tostring(word))
+end
+
+local claude_session = vim.env.CLAUDE_CODE_SESSION_ID
+local claude_pid = tonumber(vim.env.CLAUDE_PID)
+
+-- A restart changes the process id and a `/clear` the session id. Saving both
+-- after one of them changed keeps the session through the other.
+local function bound()
+  local session = claude_session and store.bound_to(claude_session, claude_pid)
+  if
+    session
+    and (session.claude_session ~= claude_session or session.claude_pid ~= claude_pid)
+  then
+    session.claude_session, session.claude_pid = claude_session, claude_pid
+    store.write_session(session)
+  end
+  return session
+end
+
+local function current()
+  return bound() or fail("no review session for this Claude session; run `glab-review start` first")
+end
+
+-- Call into the connected nvim. Returns nil when there is none, and when nvim
+-- sits in a prompt that blocks requests (the call then runs once it is left).
+local function call(session, method, args)
+  local address = store.address(session.name)
+  local ok, channel = pcall(vim.fn.sockconnect, "pipe", address or "", { rpc = true })
+  if not address or not ok or channel == 0 then
+    return nil, "no nvim is connected"
+  end
+  -- A suspended nvim accepts the connection and never answers. What was stored
+  -- stays stored, so only commands that need the answer fail.
+  vim.uv.new_timer():start(ANSWER_MS, 0, function()
+    io.stderr:write("glab-review: nvim does not answer\n")
+    os.exit(method == "reload" and 0 or 1)
+  end)
+  local code = "return require('glab-review.claude').rpc(...)"
+  if vim.rpcrequest(channel, "nvim_get_mode").blocking then
+    vim.rpcnotify(channel, "nvim_exec_lua", code, { method, args })
+    vim.rpcrequest(channel, "nvim_get_mode")
+    return nil, "nvim is waiting for input"
+  end
+  local result = vim.rpcrequest(channel, "nvim_exec_lua", code, { method, args })
+  if result.error then
+    return nil, result.error
+  end
+  return result
+end
+
+local function ids_of(items)
+  return vim.tbl_map(function(item)
+    return item.id
+  end, items)
+end
+
+local commands = {}
+
+function commands.start()
+  local name = options.name or fail("--name is missing")
+  if not store.valid_name(name) then
+    fail("a name holds letters, digits, dots, dashes and underscores")
+  end
+  if not claude_session then
+    fail("CLAUDE_CODE_SESSION_ID is not set; run this from Claude Code")
+  end
+  local iid = to_iid(options.mr)
+  local previous = store.bound_to(claude_session, claude_pid)
+  if previous and previous.name ~= name then
+    previous.ended = true
+    store.write_session(previous)
+  end
+  store.write_session({
+    name = name,
+    iid = iid,
+    claude_session = claude_session,
+    claude_pid = claude_pid,
+    project = store.project(),
+    cwd = vim.uv.cwd(),
+    started = os.time(),
+  })
+  say(("review %s is open; connect from nvim with :GlabReviewClaude"):format(name))
+end
+
+commands["goto"] = function()
+  local session = current()
+  local path, first, last = (words[3] or ""):match("^(.+):(%d+)%-?(%d*)$")
+  if not path then
+    fail("expected <path>:<line> or <path>:<line>-<end>")
+  end
+  path = vim.fs.normalize(path)
+  first, last = tonumber(first), tonumber(last) or tonumber(first)
+  local target = { iid = to_iid(words[2]), path = path, side = "new", line = first, end_line = last }
+  local result, why = call(session, "goto", target)
+  if not result then
+    fail(why)
+  end
+  if not result.moved then
+    say("the user is busy; nvim shows a hint instead of jumping")
+  elseif result.is_switching then
+    say(("nvim is switching to !%d; `glab-review context` says whether it arrived"):format(target.iid))
+  else
+    say("shown")
+  end
+end
+
+function commands.annotate()
+  local session = current()
+  local iid = to_iid(options.mr)
+  local head = options.head or fail("--head is missing: the commit the line numbers refer to")
+  local ok, findings = pcall(vim.json.decode, io.read("*a"), { luanil = { object = true } })
+  if not ok or not vim.islist(findings) then
+    fail("stdin is not a JSON array of findings")
+  end
+
+  local events, problems = {}, {}
+  for i, f in ipairs(findings) do
+    local function problem(msg)
+      problems[#problems + 1] = ("finding %d: %s"):format(i, msg)
+    end
+    local last = f.end_line or f.line
+    if not (f.path and f.line and f.title and f.body) then
+      problem("path, line, title and body are required")
+    elseif not SEVERITIES[f.severity] then
+      problem("severity must be blocker, question, nit or note")
+    else
+      local path = vim.fs.normalize(f.path)
+      local blob = vim.system({ "git", "show", head .. ":" .. path }, { text = true }):wait()
+      local lines = vim.split((blob.stdout or ""):gsub("\n$", ""), "\n", { plain = true })
+      if blob.code ~= 0 then
+        problem(vim.trim(blob.stderr))
+      elseif f.line < 1 or last < f.line or last > #lines then
+        problem(("%s has lines 1-%d at that commit, not %d-%d"):format(f.path, #lines, f.line, last))
+      else
+        events[#events + 1] = {
+          op = "finding",
+          id = store.new_id("f"),
+          status = "proposed",
+          iid = iid,
+          path = path,
+          side = "new",
+          line = f.line,
+          end_line = last,
+          severity = f.severity,
+          title = f.title,
+          body = f.body,
+          code = table.concat(lines, "\n", f.line, last),
+        }
+      end
+    end
+  end
+  if #problems > 0 then
+    fail("nothing added\n" .. table.concat(problems, "\n"))
+  end
+  for _, e in ipairs(events) do
+    store.append(session.name, "claude", e)
+    say(("%s  %s  %s"):format(e.id, text.location(e), e.title))
+  end
+  call(session, "reload", {})
+end
+
+function commands.status()
+  local session = current()
+  local id, status = words[2], words[3]
+  if not STATUSES[status] then
+    fail("unknown status " .. tostring(status))
+  end
+  for _, f in ipairs(store.read(session.name).findings) do
+    if f.id == id then
+      store.append(session.name, "claude", {
+        op = "status",
+        id = id,
+        status = status,
+        discussion = options.discussion,
+      })
+      say(id .. " is " .. status)
+      call(session, "reload", { iid = f.iid })
+      return
+    end
+  end
+  fail("no finding " .. tostring(id))
+end
+
+function commands.findings()
+  local out = vim.tbl_map(function(f)
+    return {
+      id = f.id,
+      where = text.location(f),
+      severity = f.severity,
+      status = f.status,
+      title = f.title,
+      discussion = f.discussion,
+    }
+  end, store.read(current().name).findings)
+  say(#out == 0 and "[]" or vim.json.encode(out))
+end
+
+function commands.pull()
+  local session = current()
+  -- With a listener, what was sent already waits for Claude's turn to end.
+  local has_listener = store.has_listener(session.name)
+  local comments = vim.tbl_filter(function(c)
+    return not c.delivered and not (c.send and has_listener)
+  end, store.read(session.name).comments)
+  if #comments == 0 then
+    say("nothing queued")
+    return
+  end
+  say(text.comments(comments))
+  store.append(session.name, "claude", { op = "delivered", ids = ids_of(comments) })
+  call(session, "reload", {})
+end
+
+function commands.context()
+  local result, why = call(current(), "context", {})
+  say(vim.json.encode(result or fail(why)))
+end
+
+commands["end"] = function()
+  local session = current()
+  session.ended = true
+  store.write_session(session)
+  say(("review %s is closed; its findings stay for the next round"):format(session.name))
+end
+
+-- The commands below serve the Claude Code side (hooks/register.ts).
+
+function commands.watch()
+  local parent = vim.uv.os_getppid()
+  local passed_on = {}
+  bound()
+  while vim.uv.os_getppid() == parent do
+    local session = claude_session and store.bound_to(claude_session, claude_pid)
+    if not session then
+      return
+    end
+    store.set_listener(session.name, vim.uv.os_getpid())
+    local data = store.read(session.name)
+    -- A comment that came back and was sent again is a new message.
+    local comments = vim.tbl_filter(function(c)
+      return c.send and not c.delivered and passed_on[c.id] ~= c.send
+    end, data.comments)
+    if #comments > 0 then
+      say(vim.json.encode({
+        kind = "comments",
+        session = session.name,
+        ids = ids_of(comments),
+        text = text.comments(comments),
+      }))
+      for _, c in ipairs(comments) do
+        passed_on[c.id] = c.send
+      end
+    end
+    for _, q in ipairs(data.asks) do
+      if not q.answer and not passed_on[q.id] then
+        say(vim.json.encode({
+          kind = "ask",
+          session = session.name,
+          ids = { q.id },
+          text = text.ask(q),
+        }))
+        passed_on[q.id] = true
+      end
+    end
+    vim.uv.sleep(POLL_MS)
+  end
+end
+
+local function named_session()
+  return store.session(words[2] or "") or fail("no session " .. tostring(words[2]))
+end
+
+function commands.answer()
+  local session = named_session()
+  store.append(session.name, "claude", { op = "answer", id = words[3], text = io.read("*a") })
+  call(session, "reload", {})
+end
+
+function commands.ack()
+  local session = named_session()
+  store.append(session.name, "claude", { op = words[3], ids = vim.list_slice(words, 4) })
+  call(session, "reload", {})
+end
+
+local command = commands[words[1]]
+if not command then
+  io.stderr:write(USAGE)
+  os.exit(words[1] and 1 or 0)
+end
+command()

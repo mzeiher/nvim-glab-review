@@ -3,94 +3,43 @@ local config = require("glab-review.config")
 local util = require("glab-review.util")
 local state = require("glab-review.state")
 local gitlab = require("glab-review.gitlab")
+local load = require("glab-review.load")
 
 local M = {}
 
--- Set once the instance has been shown not to have the drafts endpoint, so the
--- warning does not repeat on every reload. A request that merely failed does
--- not set it: the next load tries again and the configured mode stands.
-local drafts_unavailable = false
-
---- Fetch an MR + its discussions, rebuild state, and (re)render the UI.
---- Runs inside an async coroutine.
-local function load_mr(iid, opts)
-  opts = opts or {}
-  local err, mr = gitlab.get_mr(iid)
-  if err then
-    util.err(err)
-    return
-  end
-  local derr, discussions = gitlab.get_discussions(iid)
-  if derr then
-    util.err(derr)
-    return
-  end
-  -- Diffs power the change-hint gutter; a failure here is non-fatal (comments
-  -- still load, just without change signs).
-  local cerr, changes = gitlab.get_changes(iid)
-  if cerr then
-    util.notify("could not load diffs for change hints: " .. cerr, vim.log.levels.WARN)
-    changes = nil
-  end
-
-  -- Pending drafts are the review you have not published yet. An instance
-  -- without the endpoint loads everything else, but queueing comments there
-  -- would fail on every send and lose the typed body, so drafting goes off.
-  local drafts
-  if not drafts_unavailable then
-    local perr
-    perr, drafts = gitlab.get_drafts(iid)
-    if perr then
-      drafts = nil
-      if gitlab.endpoint_missing(perr) then
-        drafts_unavailable = true
-        state.set_draft_mode(false)
-        local msg = "this instance has no draft notes — comments will post immediately"
-        util.notify(msg, vim.log.levels.WARN)
-      else
-        util.notify("could not load pending drafts: " .. perr, vim.log.levels.WARN)
-      end
-    end
-  end
-
-  state.load(mr, discussions or {}, changes, drafts)
-
-  local overview = require("glab-review.overview")
-  local inline = require("glab-review.inline")
-  -- On reload (post-mutation) re-render in place so focus stays in the buffer
-  -- the user is working in; on an initial load, open and focus the overview.
-  if opts.refresh then
-    overview.refresh()
-  else
-    overview.open()
-  end
-  inline.refresh_all()
-  require("glab-review.changes").refresh_all()
-
-  local n_inline = 0
-  for _, list in pairs(state.get().by_file) do
-    n_inline = n_inline + #list
-  end
-  local hidden = state.hidden_count()
-  local pending = state.draft_count()
-  local hidden_note = hidden > 0 and (" (%d resolved hidden)"):format(hidden) or ""
-  local pending_note = pending > 0 and (", %d pending"):format(pending) or ""
-  util.notify(("loaded !%d — %d threads, %d inline, %d unmapped%s%s"):format(
-    iid,
-    #state.get().general,
-    n_inline,
-    #state.get().unmapped,
-    hidden_note,
-    pending_note))
-end
-
 --- Reload the currently loaded MR from the server (after a mutation).
-M.reload = util.async(function()
+M.reload = util.async(function(opts)
   local cur = state.get()
   if not cur then
     return
   end
-  load_mr(cur.mr.iid, { refresh = true })
+  local iid = cur.mr.iid
+  local err, bundle = load.fetch(iid)
+  if err then
+    util.err(err)
+    return
+  end
+  local stack = require("glab-review.stack")
+  stack.store(iid, bundle)
+  -- The stack may have moved on to another MR while this was loading.
+  local now = state.get()
+  if not now or now.mr.iid ~= iid then
+    return
+  end
+  local old_head = now.diff_refs and now.diff_refs.head_sha
+  local new_head = bundle.mr.diff_refs and bundle.mr.diff_refs.head_sha
+  if stack.has(iid) and old_head ~= new_head then
+    if not stack.is_switching() then
+      util.notify(("!%d has new commits"):format(iid))
+      stack.switch(iid, { keeps_file = true })
+    end
+    return
+  end
+  load.set(bundle)
+  load.refresh_ui()
+  if not (opts and opts.quiet) then
+    util.notify("loaded " .. load.summary())
+  end
 end)
 
 --- Explicit sync: list MRs for the current branch, pick one, load it.
@@ -111,9 +60,21 @@ M.sync = util.async(function()
     return
   end
 
-  require("glab-review.picker").pick_mr(mrs, function(iid)
-    util.async(load_mr)(iid)
-  end)
+  require("glab-review.picker").pick_mr(
+    mrs,
+    util.async(function(iid)
+      local lerr, bundle = load.fetch(iid)
+      if lerr then
+        util.err(lerr)
+        return
+      end
+      require("glab-review.stack").forget()
+      load.set(bundle)
+      require("glab-review.overview").open()
+      load.refresh_ui()
+      util.notify("loaded " .. load.summary())
+    end)
+  )
 end)
 
 --- Open (or focus) the overview buffer for the loaded MR.
@@ -185,13 +146,32 @@ M.changed = util.async(function()
     util.notify("no MR loaded — run sync first")
     return
   end
-  local err, files = gitlab.get_changes(cur.mr.iid)
+  local err, files = nil, cur.files
+  if not files then
+    err, files = gitlab.get_changes(cur.mr.iid)
+  end
   if err then
     util.err(err)
     return
   end
   require("glab-review.picker").pick_changed_files(files or {})
 end)
+
+function M.stack(any)
+  require("glab-review.stack").pick(any)
+end
+
+function M.next_mr()
+  require("glab-review.stack").step(1)
+end
+
+function M.prev_mr()
+  require("glab-review.stack").step(-1)
+end
+
+function M.toggle_split()
+  require("glab-review.split").toggle()
+end
 
 --- React to the comment under the cursor (emoji picker / meta-command).
 function M.react()
@@ -229,9 +209,7 @@ function M.toggle_draft()
   util.notify("comments queue as drafts — :GlabReviewSubmit publishes them")
   -- Asking for drafting again is also asking to retry an endpoint that failed;
   -- the reload reports what is actually pending.
-  local retry = drafts_unavailable
-  drafts_unavailable = false
-  if retry and state.is_loaded() then
+  if load.retry_drafts() and state.is_loaded() then
     M.reload()
   end
 end
@@ -345,6 +323,33 @@ local function apply_keymaps()
   map(km.submit, M.submit, "glab-review: submit review verdict")
   map(km.toggle_draft, M.toggle_draft, "glab-review: toggle drafting of new comments")
   map(km.discard, M.discard, "glab-review: discard the pending comment at the cursor")
+  map(km.stack, M.stack, "glab-review: pick an MR of the stack")
+  map(km.next_mr, M.next_mr, "glab-review: next MR of the stack")
+  map(km.prev_mr, M.prev_mr, "glab-review: previous MR of the stack")
+  map(km.split, M.toggle_split, "glab-review: toggle side by side")
+  for key, spec in pairs({
+    claude_connect = { "", "connect to a Claude review" },
+    claude_comment = { "Comment", "comment for Claude", range = true },
+    claude_ask = { "Ask", "ask Claude", range = true },
+    claude_send = { "Send", "send the queue to Claude" },
+    claude_queue = { "Queue", "edit the queue for Claude" },
+    claude_follow = { "Follow", "go where Claude points" },
+    claude_agree = { "Agree", "agree with the finding" },
+    claude_reject = { "Reject", "reject the finding" },
+    claude_toggle = { "ToggleFindings", "toggle Claude's findings" },
+    claude_findings = { "Findings", "pick a finding" },
+    claude_next = { "NextFinding", "next finding" },
+    claude_prev = { "PrevFinding", "previous finding" },
+  }) do
+    if km[key] then
+      local command = "GlabReviewClaude" .. spec[1]
+      local opts = { desc = "glab-review: " .. spec[2], silent = true }
+      vim.keymap.set("n", km[key], "<cmd>" .. command .. "<cr>", opts)
+      if spec.range then
+        vim.keymap.set("x", km[key], ":" .. command .. "<cr>", opts)
+      end
+    end
+  end
   -- Visual-mode: comment on / suggest a change for the selected range.
   if km.comment then
     vim.keymap.set("x", km.comment, ":GlabReviewComment<CR>", {

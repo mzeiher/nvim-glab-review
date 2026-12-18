@@ -17,6 +17,15 @@ function M.list_mrs(branch)
   return glab.api_await(path, { paginate = true })
 end
 
+--- Every open MR of the project, as list entries (no `diff_refs`).
+function M.list_open()
+  return glab.api_await(BASE .. "?state=opened&per_page=100", { paginate = true })
+end
+
+function M.get_project()
+  return glab.api_await("projects/:fullpath", {})
+end
+
 --- Full MR object (includes `diff_refs` and `description`).
 function M.get_mr(iid)
   return glab.api_await(("%s/%d"):format(BASE, iid), {})

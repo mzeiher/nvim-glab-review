@@ -71,6 +71,15 @@ text with a gutter sign, just like diagnostics.
   comment attached as the review's summary note; unapproving is the exception
   and leaves drafts pending (`:GlabReviewSubmit`).
 
+- **Stacked MRs** — step through a chain of MRs with `]r` / `[r`; each step checks
+  out that MR's head, so language servers and file pickers see its code
+  (`:GlabReviewStack`, see [Reviewing a stack](#reviewing-a-stack)).
+- **Side by side** — the file before the MR next to the current one
+  (`:GlabReviewSplit`).
+- **Review with Claude** — connect to a Claude Code session that points at code,
+  marks its findings and takes your comments and questions
+  (`:GlabReviewClaude`, see [Reviewing with Claude](#reviewing-with-claude)).
+
 ## Requirements
 
 - Neovim **0.10+**
@@ -175,6 +184,13 @@ field is needed. Pass a table to override any default (see
 | `:GlabReviewSubmit` | `<leader>gma` | Publish anything pending, then submit a verdict: approve, request changes, or comment |
 | `:GlabReviewToggleDraft` | `<leader>gmP` | Toggle whether new comments queue as pending drafts |
 | `:GlabReviewDiscard[!]` | `<leader>gmX` | Discard the pending comment at the cursor (`!` discards all) |
+
+| `:GlabReviewStack[!]` | `<leader>gmm` | Pick an MR of the stack (`!`, or with no stack loaded: any open MR) |
+| `:GlabReviewNextMR` / `PrevMR` | `]r` / `[r` | Check out and show the next / previous MR of the stack |
+| `:GlabReviewSplit` | `<leader>gmv` | Toggle the file before the MR side by side |
+
+The `:GlabReviewClaude*` commands are listed under
+[Reviewing with Claude](#reviewing-with-claude).
 
 ### The overview buffer
 
@@ -306,6 +322,11 @@ require("glab-review").setup({
     submit = "<leader>gma",
     toggle_draft = "<leader>gmP",
     discard = "<leader>gmX",
+    stack = "<leader>gmm",
+    next_mr = "]r",
+    prev_mr = "[r",
+    split = "<leader>gmv",
+    -- plus claude_*, see "Reviewing with Claude"
   },
 })
 ```
@@ -366,6 +387,68 @@ rather than once per line. They wrap at the end of the file, take a count (`3]h`
 leave a jumplist entry (`<C-o>` comes back), echo `MR change 2/7` so you know
 where you are, and work whether or not the signs are currently shown.
 
+## Reviewing a stack
+
+Use a clone without local changes. `:GlabReviewStack` picks an open MR and finds
+the stack around it by following source and target branches. From then on `]r`,
+`[r` and `:GlabReviewStack` switch between its MRs:
+
+- `git switch --detach` to the MR's head. Git refuses when that would overwrite a
+  local change, and unsaved text in the overview stops it too; nothing changes then.
+- Open buffers are reloaded, buffers of files the MR does not have are closed.
+- Marks, threads, changed files and the side-by-side view move to the new MR.
+
+The other MRs load in the background, and a switch refreshes the MR afterwards. If
+it got new commits, they are checked out. Where a stack splits, it ends at the
+split; load an MR above it to follow that branch. Files an MR deletes open as they
+were, read-only, from `:GlabReviewChanged`.
+
+`:GlabReviewSync` still works on the branch you have checked out and never switches.
+
+## Reviewing with Claude
+
+The repository is also a Claude Code plugin. It puts the `glab-review` command on
+Claude's `PATH` and delivers what you send from nvim. Install it once:
+
+```
+/plugin install nvim-glab-review --marketplace mzeiher/nvim-glab-review
+```
+
+Every pushed commit is a new version. Get it with `/plugin marketplace update
+nvim-glab-review`, or turn on auto-update for the marketplace in `/plugin`; keep it
+at the same commit as the nvim side. To run a working copy instead, start
+`claude --plugin-dir <path>`.
+
+Claude opens a session with `glab-review start --name <topic> --mr <iid>`.
+`:GlabReviewClaude` then connects nvim and loads the stack.
+
+| Command | Default key | Action |
+| --- | --- | --- |
+| `:GlabReviewClaude` | `<leader>ar` | Connect, or disconnect |
+| `:GlabReviewClaudeComment` | `<leader>ac` | Queue a comment for Claude on the line / selection |
+| `:GlabReviewClaudeSend` | `<leader>as` | Send the queue; Claude gets it when its turn ends |
+| `:GlabReviewClaudeQueue` | `<leader>aq` | Edit a queued comment, or empty it to drop it |
+| `:GlabReviewClaudeAsk` | `<leader>aa` | Ask on the side; the conversation does not change |
+| `:GlabReviewClaudeAnswer` | — | Show the latest answer again |
+| `:GlabReviewClaudeFollow` | `<leader>ag` | Go where Claude pointed while you were busy |
+| `:GlabReviewClaudeAgree` / `Reject` | `<leader>ay` / `an` | Judge the finding under the cursor |
+| `:GlabReviewClaudeFindings` | `<leader>fa` | Pick a finding from the whole stack |
+| `:GlabReviewClaudeNextFinding` / `PrevFinding` | `]a` / `[a` | Step through the MR's findings |
+| `:GlabReviewClaudeToggleFindings` | `<leader>at` | Show / hide findings |
+
+- Claude moves your cursor only when you are in normal mode, outside a float, and
+  have not typed for 3 seconds. Otherwise you get a hint.
+- If Claude is stopped before it takes your comments, they return to the queue.
+- Agreeing with a finding posts nothing to GitLab.
+- A side question is answered without tools, from what Claude has read plus the
+  code around the line. `c` in the answer queues the question as a comment.
+- Findings and queued comments follow their code when it moves. A finding whose
+  code changed says so.
+- Sessions live in `~/.local/state/glab-review/<topic>/` and survive restarts.
+  Starting the same topic again continues it.
+
+`glab-review` without arguments lists what Claude can call.
+
 ## Documentation
 
 Full help is available in Neovim:
@@ -381,6 +464,8 @@ nvim-glab-review/
 ├── doc/glab-review.txt        # :help glab-review
 ├── lua/glab-review/           # plugin modules (see :help glab-review-internals)
 ├── plugin/glab-review.lua     # user commands
+├── bin/glab-review            # the command Claude calls
+├── hooks/ .claude-plugin/     # Claude Code plugin
 ├── tests/                     # headless tests
 ├── Makefile                   # `make test`, `make lint`, `make format`
 ├── .luarc.json .stylua.toml   # lua-language-server + stylua config

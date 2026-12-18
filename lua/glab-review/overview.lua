@@ -277,6 +277,10 @@ function M.refresh()
   end
 end
 
+function M.has_unsaved()
+  return bufnr ~= nil and vim.api.nvim_buf_is_valid(bufnr) and vim.bo[bufnr].modified
+end
+
 --- Move the cursor to a general discussion's thread block.
 function M.jump_to_discussion(discussion_id)
   M.open()

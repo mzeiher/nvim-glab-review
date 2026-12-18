@@ -26,6 +26,7 @@ local diff = require("glab-review.diff")
 --- @field by_file table
 --- @field unmapped table
 --- @field note_index table
+--- @field files table|nil       raw `/diffs` list, nil when it could not be loaded
 --- @field changes table
 --- @field hunks table
 --- @field drafts table
@@ -98,6 +99,7 @@ function M.load(mr, discussions, changes, drafts)
     by_file = {},
     unmapped = {},
     note_index = {},
+    files = changes,
     changes = {},
     hunks = {},
     drafts = drafts or {},
@@ -229,6 +231,16 @@ function M.general_hidden()
     return 0
   end
   return #current.general - #M.general()
+end
+
+--- The `/diffs` entry for a repo-relative path (its new side).
+function M.file(path)
+  for _, c in ipairs(current and current.files or {}) do
+    if c.new_path == path then
+      return c
+    end
+  end
+  return nil
 end
 
 --- Changed-line signs ({line, kind, removed}) for a repo-relative path.
