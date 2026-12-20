@@ -126,7 +126,7 @@ local defaults = {
     claude_agree = "<leader>ay",
     claude_reject = "<leader>an",
     claude_toggle = "<leader>at",
-    claude_findings = "<leader>fa",
+    claude_findings = "<leader>af",
     claude_next = "]a",
     claude_prev = "[a",
   },
