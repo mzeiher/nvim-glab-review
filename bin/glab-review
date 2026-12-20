@@ -278,6 +278,12 @@ end
 -- The commands below serve the Claude Code side (hooks/register.ts).
 
 function commands.watch()
+  -- Off Claude's terminal: tmux navigators treat any nvim on a pane's tty as vim and take its ctrl+arrows.
+  pcall(function()
+    local ffi = require("ffi")
+    ffi.cdef("int setsid(void);")
+    ffi.C.setsid()
+  end)
   local parent = vim.uv.os_getppid()
   local passed_on = {}
   bound()
