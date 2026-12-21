@@ -44,7 +44,8 @@ local function finding_lines(f, width, hl)
   for _, l in ipairs(text.wrap(f.body, width)) do
     out[#out + 1] = { { "   " .. l, "Comment" } }
   end
-  out[#out + 1] = { { ("   %s · %s"):format(f.id, f.status), hl } }
+  local footer = ("   %s · %s"):format(f.id, f.status)
+  out[#out + 1] = { { f.note and ("%s: %s"):format(footer, f.note) or footer, hl } }
   return out
 end
 

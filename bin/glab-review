@@ -242,6 +242,7 @@ function commands.findings()
       status = f.status,
       title = f.title,
       discussion = f.discussion,
+      note = f.note,
     }
   end, store.read(current().name).findings)
   say(#out == 0 and "[]" or vim.json.encode(out))

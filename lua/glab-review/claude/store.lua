@@ -120,6 +120,7 @@ function M.replay(events)
     if e.op == "status" then
       item(e.id).status = e.status
       item(e.id).discussion = e.discussion or item(e.id).discussion
+      item(e.id).note = e.note or item(e.id).note
     elseif e.op == "edit" then
       item(e.id).text = e.text
     elseif e.op == "answer" then

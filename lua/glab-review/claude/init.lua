@@ -464,8 +464,15 @@ function M.judge(status)
     if f and f.status == "posted" then
       util.notify("already posted to GitLab: " .. f.title)
     elseif f then
-      record({ op = "status", id = f.id, status = status })
-      util.notify(("%s: %s"):format(status, f.title))
+      vim.ui.input({ prompt = ("%s %s, why? > "):format(status, f.title) }, function(input)
+        local note = vim.trim(input or "")
+        if note == "" then
+          util.notify("not judged: a comment is required")
+          return
+        end
+        record({ op = "status", id = f.id, status = status, note = note })
+        util.notify(("%s: %s"):format(status, f.title))
+      end)
     end
   end
   if #hits == 0 then

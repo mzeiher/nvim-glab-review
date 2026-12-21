@@ -795,9 +795,10 @@ it at the same commit as this plugin. Claude opens a session with
                                                         *:GlabReviewClaudeFollow*
 :GlabReviewClaudeFollow        Go where Claude pointed while you were busy.
                               *:GlabReviewClaudeAgree* *:GlabReviewClaudeReject*
-:GlabReviewClaudeAgree         Agree with the finding under the cursor. Posts
-                               nothing to GitLab.
-:GlabReviewClaudeReject        Reject it, which also hides it.
+:GlabReviewClaudeAgree         Agree with the finding under the cursor. Asks for
+                               a comment, required. Posts nothing to GitLab.
+:GlabReviewClaudeReject        Reject it, with a required comment; this also
+                               hides it.
                                                       *:GlabReviewClaudeFindings*
 :GlabReviewClaudeFindings      Pick a finding from the whole stack.
                   *:GlabReviewClaudeNextFinding* *:GlabReviewClaudePrevFinding*

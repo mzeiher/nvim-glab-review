@@ -431,7 +431,7 @@ Claude opens a session with `glab-review start --name <topic> --mr <iid>`.
 | `:GlabReviewClaudeAsk` | `<leader>aa` | Ask on the side; the conversation does not change |
 | `:GlabReviewClaudeAnswer` | — | Show the latest answer again |
 | `:GlabReviewClaudeFollow` | `<leader>ag` | Go where Claude pointed while you were busy |
-| `:GlabReviewClaudeAgree` / `Reject` | `<leader>ay` / `an` | Judge the finding under the cursor |
+| `:GlabReviewClaudeAgree` / `Reject` | `<leader>ay` / `an` | Judge the finding under the cursor, with a required comment |
 | `:GlabReviewClaudeFindings` | `<leader>af` | Pick a finding from the whole stack |
 | `:GlabReviewClaudeNextFinding` / `PrevFinding` | `]a` / `[a` | Step through the MR's findings |
 | `:GlabReviewClaudeToggleFindings` | `<leader>at` | Show / hide findings |

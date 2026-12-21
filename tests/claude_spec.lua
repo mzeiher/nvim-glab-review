@@ -190,8 +190,27 @@ vim.api.nvim_win_set_cursor(0, { 1, 0 })
 claude.step_finding(1)
 check("next finding jumps there", vim.fn.line(".") == 2)
 local id = store.read("topic").findings[1].id
+answers = { "  " }
+claude.judge("agreed")
+check("judging without a comment is refused", store.read("topic").findings[1].status == "proposed")
+check("and says why", noted("a comment is required"))
+answers = { "valid" }
 claude.judge("agreed")
 check("agreeing is recorded", store.read("topic").findings[1].status == "agreed")
+check("with its comment", store.read("topic").findings[1].note == "valid")
+check("which shows under the finding", vim.tbl_contains(
+  vim.tbl_map(function(m)
+    return vim.inspect(m[4].virt_lines)
+  end, vim.api.nvim_buf_get_extmarks(buf, vim.api.nvim_get_namespaces()["glab-review-claude"], 0, -1, { details = true })),
+  function(lines)
+    return lines:find("agreed: valid", 1, true) ~= nil
+  end,
+  { predicate = true }
+))
+check(
+  "Claude reads the comment",
+  run({ "findings" }).stdout:find('"note":"valid"', 1, true) ~= nil
+)
 check(
   "posted keeps the thread id",
   run({ "status", id, "posted", "--discussion", "abc" }).code == 0
@@ -203,6 +222,7 @@ check(
 )
 claude.judge("agreed")
 check("judging does not take back posted", store.read("topic").findings[1].status == "posted")
+check("posting keeps the comment", store.read("topic").findings[1].note == "valid")
 check("and says why", noted("already posted"))
 run({ "status", id, "resolved" })
 check("a resolved finding leaves the view", #marks() == 0)
