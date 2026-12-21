@@ -212,6 +212,11 @@ function M.get_changes(iid)
   return glab.api_await(("%s/%d/diffs?per_page=100"):format(BASE, iid), { paginate = true })
 end
 
+function M.file_at(sha, path)
+  local url = "projects/:fullpath/repository/files/%s/raw?ref=%s"
+  return glab.api_await(url:format(util.urlencode(path), sha), { raw = true })
+end
+
 --- Update the MR description.
 function M.update_description(iid, description)
   return glab.api_await(("%s/%d"):format(BASE, iid), {

@@ -348,10 +348,14 @@ Inline comments are anchored in GitLab to a commit SHA + file + line in the MR
 diff. glab-review maps them to your working buffer using the comment's
 `new_line` (or `old_line` for deletion-side comments) 1:1.
 
-This is accurate when your working tree matches the MR's head commit. Comments
-that cannot be resolved (for example, outdated comments against a superseded
-diff) are NOT placed in the gutter. They are listed in the |:GlabReviewComments|
-picker, marked "outdated", and counted in the load summary message.
+This is accurate when your working tree matches the MR's head commit.
+
+Comments GitLab could not carry over to the MR's latest version are outdated.
+One on a file the MR only renamed since, unchanged, is placed on the renamed
+file. Any other is NOT placed in the gutter. It is listed in the
+|:GlabReviewComments| picker, marked "outdated", and picking it opens a
+read-only copy of the file at the commit it was written on, fetched when it is
+missing locally. Outdated comments are counted in the load summary message.
 
 Rendering:
   - A gutter sign (`sign_text`, default "|") marks each commented line.
@@ -574,6 +578,9 @@ Defaults: >lua
         draft_sign_text = "▐",
         draft_sign_hl   = "DiagnosticSignWarn",
         draft_hl        = "DiagnosticWarn",
+        -- Outdated threads, in the copy of the file at their commit.
+        outdated_sign_text = "⚠",
+        outdated_sign_hl   = "DiagnosticSignWarn",
       },
 
       -- Gutter hints for the lines the MR changed (see |glab-review-changes|).

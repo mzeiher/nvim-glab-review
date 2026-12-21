@@ -9,6 +9,7 @@ local text = require("glab-review.claude.text")
 local USAGE = [[
 glab-review start --name <topic> --mr <iid>     open a review session for this Claude session
 glab-review goto <iid> <path>:<line>[-<end>]    show code in the connected nvim
+glab-review goto <iid> --discussion <id>        show an inline thread, at its commit when outdated
 glab-review annotate --mr <iid> --head <sha>    add findings, a JSON array on stdin:
     [{"path", "line", "end_line"?, "severity": "blocker|question|nit|note", "title", "body"}]
 glab-review status <finding> <proposed|agreed|rejected|posted|resolved> [--discussion <id>]
@@ -136,13 +137,18 @@ end
 
 commands["goto"] = function()
   local session = current()
-  local path, first, last = (words[3] or ""):match("^(.+):(%d+)%-?(%d*)$")
-  if not path then
-    fail("expected <path>:<line> or <path>:<line>-<end>")
+  local target
+  if options.discussion then
+    target = { iid = to_iid(words[2]), thread = options.discussion }
+  else
+    local path, first, last = (words[3] or ""):match("^(.+):(%d+)%-?(%d*)$")
+    if not path then
+      fail("expected <path>:<line>, <path>:<line>-<end> or --discussion <id>")
+    end
+    path = vim.fs.normalize(path)
+    first, last = tonumber(first), tonumber(last) or tonumber(first)
+    target = { iid = to_iid(words[2]), path = path, side = "new", line = first, end_line = last }
   end
-  path = vim.fs.normalize(path)
-  first, last = tonumber(first), tonumber(last) or tonumber(first)
-  local target = { iid = to_iid(words[2]), path = path, side = "new", line = first, end_line = last }
   local result, why = call(session, "goto", target)
   if not result then
     fail(why)

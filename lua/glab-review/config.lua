@@ -63,6 +63,9 @@ local defaults = {
     draft_sign_text = "▐",
     draft_sign_hl = "DiagnosticSignWarn",
     draft_hl = "DiagnosticWarn",
+    -- Threads on an older version of the MR, in its read-only copy of the file.
+    outdated_sign_text = "⚠",
+    outdated_sign_hl = "DiagnosticSignWarn",
   },
 
   -- Gutter hints marking the lines changed by the MR (relative to its base),

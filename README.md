@@ -287,6 +287,8 @@ require("glab-review").setup({
     draft_sign_text = "▐",       -- pending drafts, marked apart
     draft_sign_hl = "DiagnosticSignWarn",
     draft_hl = "DiagnosticWarn",
+    outdated_sign_text = "⚠",    -- outdated threads, in their commit's copy
+    outdated_sign_hl = "DiagnosticSignWarn",
   },
   changes = {
     enabled = true,              -- show change hints on load
@@ -339,10 +341,14 @@ token (the GitLab award-emoji name) is sent.
 Inline comments are anchored to a commit SHA + file + line in the MR diff. The
 plugin maps them to your working buffer using the comment's `new_line` (or
 `old_line` for deletion-side comments) **1:1**. This is accurate when your
-working tree matches the MR's head commit. Comments that can't be resolved
-(e.g. outdated comments against a superseded diff) are not placed in the gutter;
-they're listed in the `:GlabReviewComments` picker (marked ⚠ outdated) and
-counted in the load summary.
+working tree matches the MR's head commit.
+
+Comments GitLab could not carry over to the MR's latest version are outdated.
+One on a file the MR only renamed since, unchanged, is placed on the renamed
+file. Any other is not placed in the gutter: it is listed in the
+`:GlabReviewComments` picker (marked ⚠ outdated), and picking it opens a
+read-only copy of the file at the commit it was written on, fetched when it is
+missing locally. Outdated comments are counted in the load summary.
 
 New inline comments created with `:GlabReviewComment` are anchored to the
 current line on the new side of the diff; this works for lines present in the

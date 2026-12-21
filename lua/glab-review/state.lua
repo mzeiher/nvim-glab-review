@@ -4,6 +4,7 @@
 -- UI modules can look things up cheaply:
 --   * general      : discussions with no diff position (shown in the overview)
 --   * by_file      : map repo-relative path -> { {discussion, note, line, side}, ... }
+--   * outdated     : positioned discussions anchored at an older head
 --   * unmapped     : positioned discussions whose line could not be resolved
 --   * note_index   : map note_id -> { discussion, note } for award/reaction lookup
 --   * changes      : map repo-relative path -> changed-line signs (gutter hints)
@@ -17,6 +18,7 @@
 local M = {}
 
 local diff = require("glab-review.diff")
+local revision = require("glab-review.revision")
 
 --- @class GlabState
 --- @field mr table|nil           raw merge request object from the API
@@ -24,6 +26,7 @@ local diff = require("glab-review.diff")
 --- @field discussions table      raw discussions list
 --- @field general table
 --- @field by_file table
+--- @field outdated table         { {discussion, note, line, side, path, sha}, ... }
 --- @field unmapped table
 --- @field note_index table
 --- @field files table|nil       raw `/diffs` list, nil when it could not be loaded
@@ -63,8 +66,7 @@ local function position_of(discussion)
 end
 
 --- Resolve the buffer line (1-based) a positioned note points at, plus which
---- side of the diff it belongs to. Returns nil when it cannot be mapped (e.g.
---- an outdated position on a superseded diff).
+--- side of the diff it belongs to. Returns nil when it cannot be mapped.
 local function resolve_line(position)
   if not position then
     return nil
@@ -97,6 +99,7 @@ function M.load(mr, discussions, changes, drafts)
     discussions = discussions or {},
     general = {},
     by_file = {},
+    outdated = {},
     unmapped = {},
     note_index = {},
     files = changes,
@@ -115,6 +118,8 @@ function M.load(mr, discussions, changes, drafts)
     end
   end
 
+  local head = mr.diff_refs and mr.diff_refs.head_sha
+  local renames = {}
   for _, discussion in ipairs(current.discussions) do
     for _, note in ipairs(discussion.notes or {}) do
       if note.id then
@@ -132,14 +137,26 @@ function M.load(mr, discussions, changes, drafts)
     else
       local line, side, path = resolve_line(pos)
       if line and path then
-        current.by_file[path] = current.by_file[path] or {}
-        table.insert(current.by_file[path], {
+        local item = {
           discussion = discussion,
           note = first_note(discussion),
           line = line,
           side = side,
           path = path,
-        })
+        }
+        local is_outdated = head and pos.head_sha and pos.head_sha ~= head
+        if is_outdated and side == "new" and not renames[pos.head_sha] then
+          renames[pos.head_sha] = revision.exact_renames(pos.head_sha, head)
+        end
+        local moved = is_outdated and side == "new" and renames[pos.head_sha][path]
+        if is_outdated and not moved then
+          item.sha = side == "new" and pos.head_sha or pos.base_sha
+          table.insert(current.outdated, item)
+        else
+          item.path = moved or path
+          current.by_file[item.path] = current.by_file[item.path] or {}
+          table.insert(current.by_file[item.path], item)
+        end
       else
         table.insert(current.unmapped, discussion)
       end
@@ -215,6 +232,30 @@ function M.inline_for_path(path)
     end
   end
   return out
+end
+
+function M.outdated_at(sha, path)
+  if not current then
+    return {}
+  end
+  return vim.tbl_filter(function(item)
+    return item.sha == sha and item.path == path and M.visible(item.discussion)
+  end, current.outdated)
+end
+
+function M.thread(discussion_id)
+  for _, list in pairs(current and current.by_file or {}) do
+    for _, item in ipairs(list) do
+      if item.discussion.id == discussion_id then
+        return item
+      end
+    end
+  end
+  for _, item in ipairs(current and current.outdated or {}) do
+    if item.discussion.id == discussion_id then
+      return item
+    end
+  end
 end
 
 --- General (non-positioned) threads, as rendered in the overview.

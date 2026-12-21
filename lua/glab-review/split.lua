@@ -1,3 +1,4 @@
+local revision = require("glab-review.revision")
 local state = require("glab-review.state")
 local util = require("glab-review.util")
 
@@ -13,10 +14,9 @@ function M.base_buf(path)
   local sha = cur.diff_refs.base_sha
   local old_path = change and change.old_path or path
   local name = ("glab-review://base/%s/%s"):format(sha:sub(1, 8), old_path)
-  for _, b in ipairs(vim.api.nvim_list_bufs()) do
-    if vim.api.nvim_buf_is_loaded(b) and vim.api.nvim_buf_get_name(b) == name then
-      return b
-    end
+  local existing = revision.existing(name)
+  if existing then
+    return existing
   end
 
   local lines = {}
@@ -28,12 +28,7 @@ function M.base_buf(path)
     end
     lines = vim.split((out.stdout:gsub("\n$", "")), "\n", { plain = true })
   end
-  local buf = vim.api.nvim_create_buf(false, true)
-  vim.api.nvim_buf_set_name(buf, name)
-  vim.api.nvim_buf_set_lines(buf, 0, -1, false, lines)
-  vim.bo[buf].bufhidden = "wipe"
-  vim.bo[buf].modifiable = false
-  vim.bo[buf].filetype = vim.filetype.match({ filename = old_path, buf = buf }) or ""
+  local buf = revision.scratch(name, lines, old_path)
   vim.b[buf].glab_review_base_path = path
   return buf
 end

@@ -68,6 +68,17 @@ local function draft_virt_lines(draft)
   return lines
 end
 
+function M.threads_in(buf, root)
+  local rev = vim.b[buf].glab_review_rev
+  if rev then
+    return state.outdated_at(rev.sha, rev.path), rev.path
+  end
+  local path = util.repo_relative(vim.api.nvim_buf_get_name(buf), root)
+  if path then
+    return state.inline_for_path(path), path
+  end
+end
+
 --- Place signs / virtual text for the loaded MR in buffer `bufnr`.
 function M.place(bufnr, root)
   if not ns or not state.is_loaded() then
@@ -77,16 +88,12 @@ function M.place(bufnr, root)
   if not vim.api.nvim_buf_is_loaded(bufnr) then
     return
   end
-  local name = vim.api.nvim_buf_get_name(bufnr)
-  if name == "" then
+  local items, path = M.threads_in(bufnr, root)
+  if not items then
     return
   end
-  local path = util.repo_relative(name, root)
-  if not path then
-    return
-  end
-  local items = state.inline_for_path(path)
-  local drafts = state.drafts_for_path(path)
+  local is_outdated = vim.b[bufnr].glab_review_rev ~= nil
+  local drafts = is_outdated and {} or state.drafts_for_path(path)
 
   vim.api.nvim_buf_clear_namespace(bufnr, ns, 0, -1)
   if #items == 0 and #drafts == 0 then
@@ -108,8 +115,10 @@ function M.place(bufnr, root)
     pcall(vim.api.nvim_buf_set_extmark, bufnr, ns, row, 0, opts)
   end
 
+  local sign = is_outdated and cfg.outdated_sign_text or cfg.sign_text
+  local sign_hl = is_outdated and cfg.outdated_sign_hl or cfg.sign_hl
   for _, item in ipairs(items) do
-    mark(item.line, cfg.sign_text, cfg.sign_hl, function()
+    mark(item.line, sign, sign_hl, function()
       return virt_lines_for(item)
     end)
   end
@@ -351,15 +360,15 @@ function M.reply_at_cursor(draft)
     return
   end
 
-  local path = util.repo_relative(vim.api.nvim_buf_get_name(0))
-  if not path then
+  local threads, path = M.threads_in(0)
+  if not threads then
     util.err("no comment under the cursor to reply to")
     return
   end
   local line = vim.api.nvim_win_get_cursor(0)[1]
 
   local existing = {}
-  for _, item in ipairs(state.inline_for_path(path)) do
+  for _, item in ipairs(threads) do
     if item.line == line then
       existing[#existing + 1] = item
     end

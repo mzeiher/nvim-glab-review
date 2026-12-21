@@ -130,7 +130,24 @@ function M.pick_comment()
     end
   end
 
-  -- Unmapped (outdated) inline comments — body preview only.
+  for _, item in
+    ipairs(vim.tbl_filter(function(item)
+      return state.visible(item.discussion)
+    end, cur.outdated))
+  do
+    local author = item.note.author and item.note.author.username or "?"
+    add(
+      ("  ⚠ outdated %s:%d  @%s  %s"):format(
+        item.path,
+        item.line,
+        author,
+        util.snippet(item.note.body)
+      ),
+      { kind = "outdated", item = item }
+    )
+  end
+
+  -- Positioned comments without a line — body preview only.
   for _, d in ipairs(vim.tbl_filter(state.visible, cur.unmapped)) do
     local n = d.notes[1]
     local author = n.author and n.author.username or "?"
@@ -162,6 +179,8 @@ function M.pick_comment()
       require("glab-review.overview").jump_to_discussion(t.discussion_id)
     elseif t.kind == "draft" then
       require("glab-review.overview").open()
+    elseif t.kind == "outdated" then
+      M.jump_to_outdated(t.item)
     else
       util.notify(t.body)
     end
@@ -180,6 +199,44 @@ function M.jump_to_inline(path, line)
   pcall(vim.api.nvim_win_set_cursor, 0, { line, 0 })
   vim.cmd("normal! zz")
 end
+
+M.jump_to_outdated = util.async(function(item, may_move)
+  local win = vim.api.nvim_get_current_win()
+  local iid = state.get().mr.iid
+  local revision = require("glab-review.revision")
+  local name = ("glab-review://%s/%s"):format(item.sha:sub(1, 8), item.path)
+  local buf = revision.existing(name)
+  if not buf then
+    local err, lines = revision.read(item.sha, item.path)
+    if err then
+      util.err(err)
+      return
+    end
+    buf = revision.existing(name) or revision.scratch(name, lines, item.path)
+    vim.b[buf].glab_review_rev = { sha = item.sha, path = item.path }
+  end
+  local cur = state.get()
+  if not cur or cur.mr.iid ~= iid or may_move and not may_move() then
+    return
+  end
+  if vim.api.nvim_win_is_valid(win) and vim.wo[win].diff then
+    win = require("glab-review.split").close() or win
+  end
+  if not vim.api.nvim_win_is_valid(win) then
+    return
+  end
+  vim.api.nvim_win_call(win, function()
+    vim.cmd("normal! m'")
+    vim.api.nvim_win_set_buf(win, buf)
+    pcall(vim.api.nvim_win_set_cursor, win, { item.line, 0 })
+    vim.cmd("normal! zz")
+  end)
+
+  local msg = ("outdated thread, shown as of %s"):format(item.sha:sub(1, 8))
+  local head = cur and cur.diff_refs and cur.diff_refs.head_sha
+  local now = item.side == "new" and head and revision.rename(item.sha, head, item.path)
+  util.notify(now and ("%s; the file is now %s"):format(msg, now) or msg)
+end)
 
 -- Status label/icon for a `/diffs` entry.
 local function change_status(c)

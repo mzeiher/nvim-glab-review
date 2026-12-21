@@ -68,10 +68,11 @@ function M.summary()
   end
   local hidden = state.hidden_count()
   local pending = state.draft_count()
-  return ("!%d — %d threads, %d inline, %d unmapped%s%s"):format(
+  return ("!%d — %d threads, %d inline, %d outdated, %d unmapped%s%s"):format(
     cur.mr.iid,
     #cur.general,
     n_inline,
+    #cur.outdated,
     #cur.unmapped,
     hidden > 0 and (" (%d resolved hidden)"):format(hidden) or "",
     pending > 0 and (", %d pending"):format(pending) or ""

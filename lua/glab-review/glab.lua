@@ -12,8 +12,8 @@ local function glab_cmd()
   return require("glab-review.config").get().glab_cmd
 end
 
--- Run a glab command and hand its decoded JSON output to `cb` (scheduled).
-local function run(cmd, sys_opts, label, cb)
+-- Run a glab command and hand its decoded JSON output, or with `raw` its text, to `cb` (scheduled).
+local function run(cmd, sys_opts, label, cb, raw)
   local done = vim.schedule_wrap(function(out)
     if out.code ~= 0 then
       local msg = (out.stderr ~= "" and out.stderr or out.stdout or "glab api failed")
@@ -21,6 +21,10 @@ local function run(cmd, sys_opts, label, cb)
       return
     end
     local body = out.stdout or ""
+    if raw then
+      cb(nil, body)
+      return
+    end
     if body:gsub("%s", "") == "" then
       cb(nil, nil)
       return
@@ -37,7 +41,7 @@ end
 
 --- Perform a `glab api` request.
 --- @param path string  e.g. "projects/:fullpath/merge_requests?state=opened"
---- @param opts table|nil  { method = "GET"|"POST"|"PUT"|"DELETE", body = table|nil, paginate = bool }
+--- @param opts table|nil  { method = "GET"|"POST"|"PUT"|"DELETE", body = table|nil, paginate = bool, raw = bool }
 --- @param cb fun(err: string|nil, data: any)  called with decoded JSON (scheduled)
 function M.api(path, opts, cb)
   opts = opts or {}
@@ -62,7 +66,7 @@ function M.api(path, opts, cb)
     sys_opts.stdin = vim.json.encode(opts.body)
   end
 
-  run(cmd, sys_opts, path, cb)
+  run(cmd, sys_opts, path, cb, opts.raw)
 end
 
 --- Perform a `glab api graphql` request. `cb` receives the full response

@@ -86,13 +86,9 @@ local function target_at_cursor()
   end
 
   -- Otherwise treat the current buffer as a code file with inline comments.
-  local bufname = vim.api.nvim_buf_get_name(0)
-  local path = util.repo_relative(bufname)
-  if not path then
-    return nil
-  end
+  local threads = require("glab-review.inline").threads_in(0)
   local line = vim.api.nvim_win_get_cursor(0)[1]
-  for _, item in ipairs(state.inline_for_path(path)) do
+  for _, item in ipairs(threads or {}) do
     if item.line == line then
       return { iid = iid, discussion_id = item.discussion.id, note_id = item.note.id }
     end

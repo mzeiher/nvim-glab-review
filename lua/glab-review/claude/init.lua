@@ -324,7 +324,9 @@ end
 local function focus_code_window()
   local function holds_code(win)
     local buf = vim.api.nvim_win_get_buf(win)
-    local is_code = vim.bo[buf].buftype == "" or vim.b[buf].glab_review_base_path ~= nil
+    local is_code = vim.bo[buf].buftype == ""
+      or vim.b[buf].glab_review_base_path ~= nil
+      or vim.b[buf].glab_review_rev ~= nil
     return is_code
       and vim.api.nvim_win_get_config(win).relative == ""
       and not vim.wo[win].winfixbuf
@@ -347,9 +349,25 @@ local function in_checkout(path)
   return vim.uv.fs_stat((util.git_root() or "") .. "/" .. path) ~= nil
 end
 
+local function shows_base(item)
+  local change = state.file(item.path)
+  return item.side == "old" or change ~= nil and change.deleted_file
+end
+
+local function missing(item)
+  if not shows_base(item) and not in_checkout(item.path) then
+    return ("!%d has no file %s in the checkout"):format(item.iid, item.path)
+  end
+end
+
 local function open_at(item)
   focus_code_window()
-  if in_checkout(item.path) then
+  local err = missing(item)
+  if err then
+    util.err(err)
+    return false
+  end
+  if not shows_base(item) then
     require("glab-review.picker").jump_to_inline(item.path, item.line)
     return true
   end
@@ -489,22 +507,6 @@ function M.judge(status)
   end
 end
 
-local function show_target(target)
-  if open_at(target) then
-    view.flash(target.line, target.end_line)
-  end
-end
-
-function M.follow()
-  if not waiting then
-    util.notify("Claude is not pointing anywhere")
-    return
-  end
-  local target = waiting
-  waiting = nil
-  go(target, show_target)
-end
-
 local function is_busy()
   return vim.api.nvim_get_mode().mode ~= "n"
     or vim.api.nvim_win_get_config(0).relative ~= ""
@@ -520,22 +522,63 @@ local function may_move_to(target)
   return false
 end
 
+local function show_target(target, may_move)
+  if target.thread then
+    local item = state.thread(target.thread)
+    if not item then
+      util.err(("!%d has no inline thread %s"):format(target.iid, target.thread))
+    elseif item.sha then
+      focus_code_window()
+      require("glab-review.picker").jump_to_outdated(item, may_move)
+    else
+      show_target({
+        iid = target.iid,
+        path = item.side == "old" and item.note.position.new_path or item.path,
+        side = item.side,
+        line = item.line,
+        end_line = item.line,
+      })
+    end
+    return
+  end
+  if open_at(target) then
+    view.flash(target.line, target.end_line)
+  end
+end
+
+function M.follow()
+  if not waiting then
+    util.notify("Claude is not pointing anywhere")
+    return
+  end
+  local target = waiting
+  waiting = nil
+  go(target, show_target)
+end
+
 local rpc = {}
 
 rpc["goto"] = function(target)
   local cur = state.get()
   local is_shown = cur and cur.mr.iid == target.iid
-  if is_shown and not in_checkout(target.path) and not state.file(target.path) then
-    return { error = ("!%d has no file %s"):format(target.iid, target.path) }
+  if is_shown and target.thread and not state.thread(target.thread) then
+    return { error = ("!%d has no inline thread %s"):format(target.iid, target.thread) }
+  end
+  local err = is_shown and target.path and missing(target)
+  if err then
+    return { error = err }
   end
   if not may_move_to(target) then
     return { moved = false }
   end
   waiting = nil
+  local function may_move()
+    return may_move_to(target)
+  end
   vim.schedule(function()
-    go(target, show_target, function()
-      return may_move_to(target)
-    end)
+    go(target, function()
+      show_target(target, may_move)
+    end, may_move)
   end)
   return { moved = true, is_switching = not is_shown }
 end

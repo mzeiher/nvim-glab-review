@@ -1,6 +1,9 @@
 local M = {}
 
 function M.location(item)
+  if item.thread then
+    return ("!%d thread %s"):format(item.iid, item.thread)
+  end
   local lines = tostring(item.line)
   if item.end_line and item.end_line ~= item.line then
     lines = lines .. "-" .. item.end_line

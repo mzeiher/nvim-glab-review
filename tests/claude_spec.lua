@@ -311,6 +311,85 @@ check(
 check("and only once", run({ "pull" }).stdout == "nothing queued\n")
 check("a delivered comment leaves the view", #marks() == 0)
 
+local with_threads = bundle(7)
+local at_head = { new_path = "a.ts", new_line = 3, head_sha = head, base_sha = head }
+local on_old_version =
+  { old_path = "a.ts", old_line = 2, head_sha = ("1"):rep(40), base_sha = head }
+local removed_line = { old_path = "a.ts", old_line = 2, head_sha = head, base_sha = head }
+local before_rename =
+  { old_path = "gone.ts", new_path = "renamed.ts", old_line = 1, head_sha = head, base_sha = head }
+with_threads.discussions = {
+  { id = "at-head", notes = { { id = 101, position = at_head } } },
+  { id = "on-old-version", notes = { { id = 102, position = on_old_version } } },
+  { id = "removed-line", notes = { { id = 103, position = removed_line } } },
+  { id = "before-rename", notes = { { id = 104, position = before_rename } } },
+}
+table.insert(with_threads.changes, { new_path = "renamed.ts", old_path = "gone.ts", diff = "" })
+table.insert(with_threads.changes, { new_path = "pushed-later.ts", old_path = "pushed-later.ts" })
+require("glab-review.load").set(with_threads)
+vim.api.nvim_win_set_cursor(0, { 1, 0 })
+run({ "goto", "!7", "--discussion", "at-head" })
+check(
+  "goto a thread shows its line",
+  vim.wait(1000, function()
+    return vim.api.nvim_get_current_buf() == buf and vim.fn.line(".") == 3
+  end, 10)
+)
+run({ "goto", "!7", "--discussion", "on-old-version" })
+check(
+  "goto an outdated thread shows it at its commit",
+  vim.wait(3000, function()
+    local name = ("glab-review://%s/a.ts"):format(head:sub(1, 8))
+    return vim.api.nvim_buf_get_name(0) == name and vim.fn.line(".") == 2
+  end, 10)
+)
+vim.api.nvim_set_current_buf(buf)
+local busy_float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, {
+  relative = "editor",
+  width = 5,
+  height = 1,
+  row = 1,
+  col = 1,
+})
+run({ "goto", "!7", "--discussion", "on-old-version" })
+vim.api.nvim_win_close(busy_float, true)
+claude.follow()
+check(
+  "follow shows an outdated thread too",
+  vim.wait(3000, function()
+    return vim.api.nvim_buf_get_name(0) == ("glab-review://%s/a.ts"):format(head:sub(1, 8))
+  end, 10)
+)
+vim.api.nvim_set_current_buf(buf)
+run({ "goto", "!7", "--discussion", "removed-line" })
+check(
+  "goto a thread on a removed line shows the base",
+  vim.wait(1000, function()
+    local name = ("glab-review://base/%s/a.ts"):format(head:sub(1, 8))
+    return vim.api.nvim_buf_get_name(0) == name and vim.fn.line(".") == 2
+  end, 10)
+)
+vim.api.nvim_set_current_buf(buf)
+run({ "goto", "!7", "--discussion", "before-rename" })
+check(
+  "a removed line of a renamed file opens its base under the new name",
+  vim.wait(1000, function()
+    return vim.b.glab_review_base_path == "renamed.ts"
+  end, 10)
+)
+local not_here = run({ "goto", "!7", "pushed-later.ts:1" })
+check(
+  "goto refuses a file of the MR missing from the checkout",
+  not_here.code == 1 and not_here.stderr:find("pushed-later.ts in the checkout", 1, true) ~= nil
+)
+local no_thread = run({ "goto", "!7", "--discussion", "nope" })
+check(
+  "goto reports a thread that is not there",
+  no_thread.code == 1 and no_thread.stderr:find("no inline thread nope", 1, true) ~= nil
+)
+vim.api.nvim_set_current_buf(buf)
+require("glab-review.load").set(bundle(7))
+
 local lines, watcher = {}, nil
 watcher = vim.system({ root .. "/bin/glab-review", "watch" }, {
   stdout = function(_, chunk)
@@ -424,6 +503,18 @@ float = vim.api.nvim_open_win(vim.api.nvim_create_buf(false, true), true, {
 check("a user busy by then is not switched", load_opts.may_switch() == false)
 vim.api.nvim_win_close(float, true)
 check("and may be once idle", load_opts.may_switch() == true)
+
+local loads = #loaded
+run({ "goto", "!9", "renamed-since.ts:1" })
+vim.wait(1000, function()
+  return #loaded > loads
+end, 10)
+notes = {}
+require("glab-review.load").set(bundle(9))
+load_opts.after()
+check("a file gone after a switch is reported", noted("!9 has no file renamed-since.ts"))
+check("not as a git error", not table.concat(notes, "\n"):find("fatal", 1, true))
+require("glab-review.load").set(bundle(7))
 
 vim.env.CLAUDE_CODE_SESSION_ID = "resumed"
 run({ "findings" })
